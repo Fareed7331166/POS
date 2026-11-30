@@ -8,6 +8,7 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.minus
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.todayIn
 import kotlin.math.abs
@@ -58,7 +59,7 @@ fun nowMillis(): Long = Clock.System.now().toEpochMilliseconds()
 @OptIn(ExperimentalTime::class)
 fun Long.toLocal(): LocalDateTime = Instant.fromEpochMilliseconds(this).toLocalDateTime(zone)
 
-fun Long.formatDate(): String = toLocal().let { "${it.year}-${it.monthNumber.p2()}-${it.dayOfMonth.p2()}" }
+fun Long.formatDate(): String = toLocal().let { "${it.year}-${it.month.number.p2()}-${it.day.p2()}" }
 
 fun Long.formatTime(): String = toLocal().let { "${it.hour.p2()}:${it.minute.p2()}" }
 
@@ -77,6 +78,6 @@ fun newId(): String = Uuid.random().toString()
 /** Human-friendly order number, e.g. 261201-4F2A (date + random suffix, safe across terminals). */
 fun newOrderNo(now: Long = nowMillis()): String {
     val d = now.toLocal()
-    val date = "${(d.year % 100).p2()}${d.monthNumber.p2()}${d.dayOfMonth.p2()}"
+    val date = "${(d.year % 100).p2()}${d.month.number.p2()}${d.day.p2()}"
     return "$date-${newId().filter { it.isLetterOrDigit() }.take(4).uppercase()}"
 }

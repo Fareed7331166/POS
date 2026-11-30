@@ -4,6 +4,7 @@ Kotlin Multiplatform + Compose Multiplatform, one shared codebase, Firebase Fire
 UI follows the "POS Restaurant (Community)" Figma file. Project layout and versions follow
 [ComposeXPOS](https://github.com/ShaoWenbinSaleh/ComposeXPOS) (MIT); the Gradle wrapper is copied from it.
 
+**Build and run on Android, iOS and Web: [docs/BUILD.md](docs/BUILD.md)** (GitHub Actions builds all three on every push).
 **New here? Read [docs/USER_GUIDE.md](docs/USER_GUIDE.md)** (also built into the app: tap **?** or open **Help**).
 
 ## Features
@@ -71,13 +72,9 @@ iosApp/iosApp/    SwiftUI host (iOSApp.swift, ContentView.swift)
    Run `./gradlew :composeApp:installDebug` or use Android Studio.
 3. **Web**: add a Web app in Firebase, paste its config into `composeApp/src/jsMain/kotlin/com/aurapos/main.kt`.
    Run `./gradlew :composeApp:jsBrowserDevelopmentRun`. Build for hosting with `./gradlew :composeApp:jsBrowserDistribution`.
-4. **iOS**:
-   - Create the Xcode project with the JetBrains KMP wizard (kmp.jetbrains.com, Android + iOS) and replace its
-     `iosApp/iosApp/*.swift` with the files in this repo, or open the wizard's `iosApp` and point it at this module.
-     The framework is named `ComposeApp`.
-   - Add an iOS app in Firebase, put `GoogleService-Info.plist` in the iosApp target.
-   - In Xcode add the Swift package `https://github.com/firebase/firebase-ios-sdk` with **FirebaseCore**,
-     **FirebaseAuth** and **FirebaseFirestore** (the GitLive SDK links against these).
+4. **iOS** (Mac with Xcode): put `GoogleService-Info.plist` in `iosApp/iosApp/`, then
+   `brew install xcodegen && cd iosApp && xcodegen generate && open AuraPOS.xcodeproj` and press Run.
+   The project already links Firebase through Swift Package Manager. Details in [docs/BUILD.md](docs/BUILD.md).
 5. Create the first account (it becomes Admin), open **Menu > Load sample menu** (also creates Bar, Kitchen and
    Bakery stations), take an order, and watch it appear on the **Kitchen** tab. For a kitchen tablet,
    sign in on it, open Kitchen, pick its station and tap the full-screen icon.
@@ -104,9 +101,8 @@ iosApp/iosApp/    SwiftUI host (iOSApp.swift, ContentView.swift)
   Sync errors (such as a permissions problem) appear as a snackbar.
 
 ## Notes and limits
-- **Not compiled in this environment.** Versions in `gradle/libs.versions.toml` match ComposeXPOS
-  (Kotlin 2.2.21, Compose Multiplatform 1.10.0). Check the latest **GitLive Firebase** release
-  (`dev.gitlive:firebase-*`) for compatibility with your Kotlin version and adjust if Gradle complains.
+- **Build check**: every Firebase call was checked against the GitLive 2.8.0 and kotlinx-datetime 0.7.1
+  source code; the GitHub Actions workflow compiles Android, Web and iOS on each push.
 - **Web uses the Kotlin/JS target, not Wasm**: GitLive Firebase supports JS but not Wasm (ComposeXPOS ships both
   because it has no Firebase).
 - **Fonts on web**: Compose on the web only renders glyphs in its bundled fonts. For Urdu or emoji in product
