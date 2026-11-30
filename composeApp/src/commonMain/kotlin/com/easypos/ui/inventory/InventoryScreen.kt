@@ -24,7 +24,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.easypos.AppContainer
 import com.easypos.LocalAppContainer
 import com.easypos.export.ExcelExports
-import com.easypos.export.XLSX_MIME
 import com.easypos.model.InventoryItem
 import com.easypos.model.InventoryUnit
 import com.easypos.model.MovementReason
@@ -110,8 +109,7 @@ class InventoryViewModel(private val c: AppContainer) : BaseViewModel() {
         val s = state.value
         if (s.items.isEmpty()) { toast("No inventory items to export."); return@launchSafe }
         val name = ExcelExports.fileName("inventory")
-        c.fileSaver.save(name, ExcelExports.inventory(s.items, s.movements), XLSX_MIME)
-        toast("Exported inventory to $name")
+        toast(c.export(name, ExcelExports.inventory(s.items, s.movements)))
     }
 }
 

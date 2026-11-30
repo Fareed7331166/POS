@@ -24,7 +24,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.easypos.AppContainer
 import com.easypos.LocalAppContainer
+import com.easypos.export.ExcelExports
+import com.easypos.export.XLSX_MIME
+import com.easypos.model.CloudFile
 import com.easypos.model.StoreSettings
+import com.easypos.util.formatDate
+import com.easypos.util.formatTime
+import com.easypos.util.startOfDay
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import com.easypos.print.Align
 import com.easypos.print.ReceiptDoc
 import com.easypos.print.ReceiptLine
@@ -46,6 +57,48 @@ import kotlinx.coroutines.flow.asStateFlow
 class SettingsViewModel(private val c: AppContainer) : BaseViewModel() {
     private val _settings = MutableStateFlow<StoreSettings?>(null)
     val settings: StateFlow<StoreSettings?> = _settings.asStateFlow()
+
+    /* ---- Firebase Storage: cloud copies of exports and backups ---- */
+    private val _files = MutableStateFlow<List<CloudFile>>(emptyList())
+    val files: StateFlow<List<CloudFile>> = _files.asStateFlow()
+    var cloudBusy by mutableStateOf(false)
+        private set
+
+    fun refreshFiles() = launchSafe {
+        cloudBusy = true
+        try { _files.value = c.cloud.list("exports/") } finally { cloudBusy = false }
+    }
+
+    fun downloadFile(f: CloudFile) = launchSafe {
+        c.fileSaver.save(f.name, c.cloud.download(f.path), XLSX_MIME)
+    }
+
+    fun deleteFile(f: CloudFile) = launchSafe {
+        c.cloud.delete(f.path)
+        _files.value = _files.value - f
+        toast("${f.name} deleted from the cloud")
+    }
+
+    /** Builds one workbook with the last 30 days of orders and all other data, and stores it in Firebase Storage. */
+    fun backUpNow() = launchSafe {
+        cloudBusy = true
+        try {
+            val bytes = ExcelExports.fullBackup(
+                orders = c.orders.fetch(startOfDay(30)),
+                customers = c.customers.customers().first(),
+                inventory = c.inventory.items().first(),
+                movements = c.inventory.movements().first(),
+                categories = c.menu.categories().first(),
+                products = c.menu.products().first(),
+            )
+            val name = "backup_${nowMillis().formatDate()}_${nowMillis().formatTime().replace(":", "")}.xlsx"
+            c.cloud.upload("exports/${nowMillis().formatDate()}/$name", bytes, XLSX_MIME)
+            toast("Backup saved to the cloud: $name")
+            _files.value = c.cloud.list("exports/")
+        } finally {
+            cloudBusy = false
+        }
+    }
 
     init { c.settings.settings().collectInto { _settings.value = it } }
 
@@ -136,6 +189,37 @@ fun SettingsScreen() {
                 PosTextField(footer, { footer = it }, "Receipt footer", Modifier.fillMaxWidth())
                 OutlinedButton(onClick = { vm.testPrint(build()) }) { Text("Print test page") }
             }
+        }
+        CloudCard(vm)
+    }
+}
+
+@Composable
+private fun CloudCard(vm: SettingsViewModel) {
+    val files by vm.files.collectAsState()
+    LaunchedEffect(Unit) { vm.refreshFiles() }
+    PosCard(Modifier.fillMaxWidth().widthIn(max = 760.dp), padding = 16.dp) {
+        Text("Cloud backups (Firebase Storage)", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Every Excel export is also saved here, so you can download it on any device. " +
+                "Orders, menu, kitchen and stock already sync live through Firestore.",
+            style = MaterialTheme.typography.bodySmall, color = PosColors.Muted,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+            PrimaryButton(if (vm.cloudBusy) "Working..." else "Back up everything now", vm::backUpNow, enabled = !vm.cloudBusy, color = PosColors.Green)
+            OutlinedButton(onClick = vm::refreshFiles, enabled = !vm.cloudBusy) { Text("Refresh") }
+        }
+        if (files.isEmpty()) Text(if (vm.cloudBusy) "Loading..." else "No cloud files yet.", color = PosColors.Muted)
+        files.take(50).forEach { f ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(f.name, style = MaterialTheme.typography.bodyMedium)
+                    Text(f.folder.substringAfter("exports/"), style = MaterialTheme.typography.bodySmall, color = PosColors.Muted)
+                }
+                TextButton(onClick = { vm.downloadFile(f) }) { Text("Download") }
+                TextButton(onClick = { vm.deleteFile(f) }) { Text("Delete", color = PosColors.Danger) }
+            }
+            HorizontalDivider(color = PosColors.Border)
         }
     }
 }

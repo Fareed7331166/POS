@@ -161,4 +161,31 @@ object ExcelExports {
             .sheet("By station", listOf("Station", "Tickets", "Completed", "Avg prep (min)", "Slowest (min)"), byStation)
             .build()
     }
+
+    /** One workbook with everything: used by "Back up now" in Settings. */
+    fun fullBackup(
+        orders: List<Order>,
+        customers: List<Customer>,
+        inventory: List<InventoryItem>,
+        movements: List<StockMovement>,
+        categories: List<Category>,
+        products: List<Product>,
+    ): ByteArray {
+        val writer = XlsxWriter()
+        val catName = categories.associate { it.id to it.name }
+        writer.sheet("Orders", listOf("Order No", "Date", "Type", "Table", "Customer", "Items", "Total", "Payment", "Status", "Taken by", "Paid by"),
+            orders.map { o ->
+                listOf(txt(o.orderNo), txt(o.createdAt.formatDateTime()), txt(o.type.label), txt(o.tableNo), txt(o.customerName),
+                    txt(o.itemSummary), money(o.total), txt(o.paymentMethod.label), txt(o.status.label), txt(o.createdBy), txt(o.paidBy))
+            })
+        writer.sheet("Customers", listOf("Name", "Mobile", "Address", "Orders", "Total spent"),
+            customers.map { listOf(txt(it.name), txt(it.phone), txt(it.address), num(it.ordersCount), money(it.totalSpent)) })
+        writer.sheet("Products", listOf("Product", "Category", "Price", "On sale", "Photo"),
+            products.map { listOf(txt(it.name), txt(catName[it.categoryId]), money(it.price), txt(if (it.available) "Yes" else "No"), txt(it.imageUrl)) })
+        writer.sheet("Stock", listOf("Item", "In stock", "Unit", "Reorder level", "Value"),
+            inventory.map { listOf(txt(it.name), num(it.quantity), txt(it.unit.base), num(it.reorderLevel), money(it.stockValue)) })
+        writer.sheet("Stock history", listOf("Date", "Item", "Change", "Reason", "Note"),
+            movements.map { listOf(txt(it.createdAt.formatDateTime()), txt(it.itemName), num(it.change), txt(it.reason.label), txt(it.note)) })
+        return writer.build()
+    }
 }

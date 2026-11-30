@@ -49,6 +49,15 @@ import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import com.easypos.model.AppUser
+import com.easypos.model.Order
+import com.easypos.model.Role
+import com.easypos.model.StaffMember
+import com.easypos.ui.components.PosCard
+import com.easypos.ui.components.PrimaryButton
+import com.easypos.ui.openbills.OpenBillsScreen
+import com.easypos.ui.staff.StaffScreen
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.key
 import com.easypos.model.StoreSettings
 import com.easypos.ui.auth.LoginScreen
 import com.easypos.ui.cashier.CashierScreen
@@ -68,8 +77,17 @@ import com.easypos.util.CurrencyConfig
 import kotlinx.coroutines.launch
 
 enum class Screen(val label: String) {
-    HOME("Home"), ORDERS("Orders"), KITCHEN("Kitchen"), CUSTOMERS("Customers"), INVENTORY("Inventory"),
-    MENU("Menu"), CASHIER("Cashier"), SETTINGS("Settings"), NEW_ORDER("New Order"),
+    HOME("Home"), OPEN_BILLS("Open bills"), ORDERS("Orders"), KITCHEN("Kitchen"), CUSTOMERS("Customers"),
+    INVENTORY("Inventory"), MENU("Menu"), CASHIER("Cashier"), STAFF("Staff"), SETTINGS("Settings"), NEW_ORDER("New Order"),
+}
+
+/** Which screens each role sees. Firestore rules enforce the same limits on the server. */
+fun Role.screens(): List<Screen> = when (this) {
+    Role.ADMIN -> Screen.entries
+    Role.CASHIER -> listOf(Screen.OPEN_BILLS, Screen.ORDERS, Screen.KITCHEN, Screen.CUSTOMERS, Screen.CASHIER, Screen.NEW_ORDER)
+    Role.ORDER_TAKER -> listOf(Screen.OPEN_BILLS, Screen.KITCHEN, Screen.NEW_ORDER)
+    Role.KITCHEN -> listOf(Screen.KITCHEN)
+    Role.PENDING -> emptyList()
 }
 
 private sealed interface AuthState {
@@ -99,7 +117,7 @@ fun App(container: AppContainer) {
                             CircularProgressIndicator(color = PosColors.Orange)
                         }
                         AuthState.SignedOut -> LoginScreen()
-                        is AuthState.SignedIn -> MainShell(a.user)
+                        is AuthState.SignedIn -> StaffGate(a.user)
                     }
                 }
             }
@@ -107,13 +125,57 @@ fun App(container: AppContainer) {
     }
 }
 
+/** Loads (or creates) the staff profile and shows the app only to approved, active staff. */
 @Composable
-private fun MainShell(user: AppUser) {
+private fun StaffGate(user: AppUser) {
+    val container = LocalAppContainer.current
+    val scope = rememberCoroutineScope()
+    val member by remember(user.uid) { container.staff.member(user.uid) }.collectAsState(initial = null)
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(user.uid) {
+        try {
+            container.staff.ensureProfile(user.uid, user.email, container.pendingName)
+        } catch (e: Throwable) {
+            error = e.message
+        }
+    }
+    val m = member
+    when {
+        m == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = PosColors.Orange)
+                error?.let { Text("Couldn't load your profile: $it", Modifier.padding(16.dp), color = PosColors.Danger) }
+            }
+        }
+        m.role == Role.PENDING || !m.active -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+            PosCard(Modifier.widthIn(max = 440.dp), padding = 24.dp) {
+                Text(if (m.active) "Waiting for approval" else "Account deactivated", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    if (m.active) "Ask the restaurant admin to open Staff and give ${m.email} a role. This screen updates by itself."
+                    else "An admin has turned off sign-in for ${m.email}.",
+                    color = PosColors.Muted, modifier = Modifier.padding(vertical = 12.dp),
+                )
+                PrimaryButton("Sign out", { scope.launch { container.auth.signOut() } }, Modifier.fillMaxWidth())
+            }
+        }
+        else -> {
+            container.role = m.role
+            key(m.role) { MainShell(user, m) }
+        }
+    }
+}
+
+@Composable
+private fun MainShell(user: AppUser, member: StaffMember) {
     val container = LocalAppContainer.current
     val snackbar = remember { SnackbarHostState() }
-    var screen by rememberSaveable { mutableStateOf(Screen.NEW_ORDER) }
+    val allowed = member.role.screens()
+    var selected by rememberSaveable { mutableStateOf(if (member.role == Role.KITCHEN) Screen.KITCHEN else Screen.NEW_ORDER) }
+    val screen = if (selected in allowed) selected else allowed.first()
     /** Kitchen mode hides navigation so a kitchen tablet only shows tickets. */
-    var kitchenMode by rememberSaveable { mutableStateOf(false) }
+    var kitchenMode by rememberSaveable { mutableStateOf(member.role == Role.KITCHEN) }
+    /** Open bill being extended from Open bills > Add items. */
+    var appendTarget by remember { mutableStateOf<Order?>(null) }
     val settings by container.settings.settings().collectAsState(initial = StoreSettings())
 
     LaunchedEffect(settings.currencySymbol) { CurrencyConfig.symbol = settings.currencySymbol }
@@ -123,19 +185,29 @@ private fun MainShell(user: AppUser) {
         Scaffold(
             containerColor = PosColors.Canvas,
             snackbarHost = { SnackbarHost(snackbar) },
-            topBar = { if (!kitchenMode) TopNav(settings.storeName, screen, { screen = it }, user) },
+            topBar = { if (!kitchenMode) TopNav(settings.storeName, screen, allowed, { selected = it; appendTarget = null }, user, member) },
         ) { padding ->
             Box(Modifier.padding(padding).fillMaxSize()) {
                 when (screen) {
                     Screen.HOME -> HomeScreen()
                     Screen.ORDERS -> OrdersScreen()
-                    Screen.KITCHEN -> KitchenScreen(fullScreen = kitchenMode, onToggleFullScreen = { kitchenMode = !kitchenMode })
+                    Screen.KITCHEN -> KitchenScreen(
+                        fullScreen = kitchenMode,
+                        onToggleFullScreen = { if (member.role != Role.KITCHEN) kitchenMode = !kitchenMode },
+                        canManageStations = member.role.canManage,
+                    )
+                    Screen.OPEN_BILLS -> OpenBillsScreen(onAddItems = { appendTarget = it; selected = Screen.NEW_ORDER })
+                    Screen.STAFF -> StaffScreen()
                     Screen.CUSTOMERS -> CustomersScreen()
                     Screen.INVENTORY -> InventoryScreen()
                     Screen.MENU -> MenuScreen()
                     Screen.CASHIER -> CashierScreen()
                     Screen.SETTINGS -> SettingsScreen()
-                    Screen.NEW_ORDER -> NewOrderScreen(onOpenMenu = { screen = Screen.MENU })
+                    Screen.NEW_ORDER -> NewOrderScreen(
+                        onOpenMenu = { if (member.role.canManage) selected = Screen.MENU },
+                        appendTo = appendTarget,
+                        onAppendFinished = { if (appendTarget != null) { appendTarget = null; selected = Screen.OPEN_BILLS } },
+                    )
                 }
             }
         }
@@ -143,7 +215,7 @@ private fun MainShell(user: AppUser) {
 }
 
 @Composable
-private fun TopNav(storeName: String, current: Screen, onSelect: (Screen) -> Unit, user: AppUser) {
+private fun TopNav(storeName: String, current: Screen, allowed: List<Screen>, onSelect: (Screen) -> Unit, user: AppUser, member: StaffMember) {
     Surface(color = Color.White) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wide = maxWidth >= 1000.dp
@@ -151,15 +223,15 @@ private fun TopNav(storeName: String, current: Screen, onSelect: (Screen) -> Uni
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Logo(storeName)
                     Spacer(Modifier.weight(1f))
-                    if (wide) NavPills(current, onSelect)
+                    if (wide) NavPills(current, allowed, onSelect)
                     Spacer(Modifier.width(12.dp))
-                    UserMenu(user)
+                    UserMenu(user, member)
                 }
                 if (!wide) {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
                             .horizontalScroll(rememberScrollState()),
-                    ) { NavPills(current, onSelect) }
+                    ) { NavPills(current, allowed, onSelect) }
                 }
                 HorizontalDivider(color = PosColors.Border)
             }
@@ -168,9 +240,9 @@ private fun TopNav(storeName: String, current: Screen, onSelect: (Screen) -> Uni
 }
 
 @Composable
-private fun NavPills(current: Screen, onSelect: (Screen) -> Unit) {
+private fun NavPills(current: Screen, allowed: List<Screen>, onSelect: (Screen) -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Screen.entries.forEach { s -> Pill(s.label, s == current, { onSelect(s) }) }
+        allowed.forEach { s -> Pill(s.label, s == current, { onSelect(s) }) }
     }
 }
 
@@ -188,7 +260,7 @@ private fun Logo(storeName: String) {
 }
 
 @Composable
-private fun UserMenu(user: AppUser) {
+private fun UserMenu(user: AppUser, member: StaffMember) {
     val container = LocalAppContainer.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf(false) }
@@ -199,7 +271,8 @@ private fun UserMenu(user: AppUser) {
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(Color.White)) {
-            Text(user.email, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = PosColors.Muted)
+            Text("${member.displayName}  |  ${member.role.label}", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.titleSmall)
+            Text(user.email, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = PosColors.Muted)
             DropdownMenuItem(text = { Text("Sign out") }, onClick = { open = false; scope.launch { container.auth.signOut() } })
         }
     }

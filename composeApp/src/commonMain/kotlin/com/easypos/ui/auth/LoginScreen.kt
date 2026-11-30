@@ -36,7 +36,9 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen() {
-    val auth = LocalAppContainer.current.auth
+    val container = LocalAppContainer.current
+    val auth = container.auth
+    var name by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -46,6 +48,8 @@ fun LoginScreen() {
 
     fun submit() {
         if (email.isBlank() || password.length < 6) { error = "Enter your email and a password of at least 6 characters."; return }
+        if (creating && name.isBlank()) { error = "Enter your name so the admin knows who you are."; return }
+        container.pendingName = name.trim()
         busy = true; error = null
         scope.launch {
             try {
@@ -68,7 +72,12 @@ fun LoginScreen() {
                     },
                     fontSize = 30.sp, fontWeight = FontWeight.Bold,
                 )
-                Text(if (creating) "Create a staff account" else "Sign in to start taking orders", color = PosColors.Muted)
+                Text(
+                    if (creating) "Create a staff account. The first account becomes the admin; others wait for the admin to approve them."
+                    else "Sign in to start taking orders",
+                    color = PosColors.Muted,
+                )
+                if (creating) OutlinedTextField(name, { name = it }, label = { Text("Your name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     email, { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),

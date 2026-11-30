@@ -20,8 +20,6 @@ import platform.Foundation.NSURL
 import platform.Foundation.create
 import platform.Foundation.writeToURL
 import platform.UIKit.UIActivityViewController
-import platform.UIKit.UIApplication
-import platform.UIKit.UIViewController
 
 /** Writes the file to the temp folder and opens the iOS share sheet (Save to Files, AirDrop, Mail...). */
 class IosFileSaver : FileSaver {
@@ -31,9 +29,7 @@ class IosFileSaver : FileSaver {
         val data = bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()) }
         check(data.writeToURL(url, atomically = true)) { "Couldn't write $fileName" }
 
-        val root = UIApplication.sharedApplication.keyWindow?.rootViewController ?: error("No window to present from")
-        var top: UIViewController = root
-        while (top.presentedViewController != null) top = top.presentedViewController!!
+        val top = topViewController() ?: error("No window to present from")
         val share = UIActivityViewController(activityItems = listOf(url), applicationActivities = null)
         share.popoverPresentationController?.sourceView = top.view // required on iPad
         top.presentViewController(share, animated = true, completion = null)

@@ -5,6 +5,8 @@
 2. **Build > Firestore Database > Create database**. Pick the region closest to your restaurants
    (for Pakistan, a Middle East or Asia region such as `asia-south1` keeps latency low). Start in production mode.
 3. **Build > Authentication > Sign-in method > Email/Password > Enable**.
+3b. **Build > Storage > Get started** (product photos and backups). New Storage buckets need the
+   Blaze plan; it keeps a free monthly allowance, and you can set a budget alert in Google Cloud.
 4. Register the apps (Project settings > Your apps):
    - Android, package `com.easypos` > download `google-services.json` into `composeApp/`.
    - iOS > download `GoogleService-Info.plist` into the Xcode iosApp target.
@@ -14,8 +16,9 @@
    npm install -g firebase-tools
    firebase login
    # put your project id in .firebaserc
-   firebase deploy --only firestore
+   firebase deploy --only firestore,storage
    ```
+   The first Storage deploy asks to let Storage rules read Firestore (for staff roles). Answer yes.
 6. Optional, host the web POS on Firebase Hosting:
    ```bash
    ./gradlew :composeApp:jsBrowserDistribution
@@ -37,6 +40,8 @@ All money is whole paisa (`int`). All times are epoch milliseconds (`int`). Enum
 | `inventory` | random / `inv-*` | Inventory, POS (deduction) | Inventory, POS, Home |
 | `stockMovements` | random | Inventory, POS, Orders (void) | Inventory |
 | `settings` | `store` | Settings | everyone |
+| `staff` | user uid | Sign-up (own doc), Staff screen (admin) | own doc, admin |
+| `meta` | `owner` | First sign-up only | signed in |
 
 ### Example documents
 `orders/{id}`
@@ -70,15 +75,32 @@ All money is whole paisa (`int`). All times are epoch milliseconds (`int`). Enum
   "printerIp": "192.168.1.60", "autoPrint": true, "sortOrder": 1 }
 ```
 
+## 2b. Firestore vs Storage
+- **Cloud Firestore** syncs all app data live between every phone, tablet and browser.
+- **Firebase Storage** holds files: `products/{productId}-{time}.jpg` (photos) and
+  `exports/{yyyy-MM-dd}/{file}.xlsx` (every Excel export and "Back up everything now").
+  The app talks to Storage through its REST API with the user's sign-in token, so `storage.rules` apply.
+
+## 2c. Roles
+| Role | Firestore permissions |
+|---|---|
+| ADMIN | everything, including menu, stations, settings, staff, inventory edits, voids |
+| CASHIER | create paid or unpaid orders, take payment on open orders, customers, exports |
+| ORDER_TAKER | create unpaid orders, add items to unpaid orders, kitchen tickets, stock deduction |
+| KITCHEN | read orders, update kitchen ticket progress |
+| PENDING | nothing until an admin assigns a role |
+
 ## 3. How an order flows
 ```
-Cashier taps "Confirm payment"
+Order taker taps "Send to kitchen" (status OPEN) or cashier taps "Confirm payment" (status PAID)
   └─ one atomic batch (works offline, syncs later)
        ├─ orders/{id}                       new order
        ├─ kitchenTickets/{id}_{station}     one per station (Bar, Kitchen, Bakery...)
        ├─ inventory/{item}.quantity         -= recipe x qty   (FieldValue.increment)
        ├─ stockMovements/{id}               one per ingredient
-       └─ customers/{id}                    ordersCount +1, totalSpent += total
+       └─ customers/{id}                    ordersCount +1, totalSpent += total   (when paid)
+Open bills: "Add items" → new tickets marked as add-on (round 2, 3...), totals recalculated
+            "Take payment" → status PAID, paymentMethod, amountPaid, paidAt, paidBy
 Kitchen screens (listening live)
   NEW ──Start / tick an item──► PREPARING ──Ready──► READY ──Served──► SERVED
                                     ▲                  │

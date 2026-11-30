@@ -32,6 +32,8 @@ data class Product(
     val subCategory: String = "",
     val price: Long = 0,
     val imageUrl: String = "",
+    /** Firebase Storage path of an uploaded photo (so it can be replaced or deleted). */
+    val imagePath: String = "",
     val available: Boolean = true,
     val sizes: List<SizeOption> = emptyList(),
     val recipe: List<RecipeLine> = emptyList(),
@@ -45,7 +47,7 @@ enum class OrderType(val label: String) { DINE_IN("Dine-in"), TAKEAWAY("Takeaway
 enum class PaymentMethod(val label: String) { CASH("Cash"), CARD("Card"), WALLET("Wallet") }
 
 @Serializable
-enum class OrderStatus(val label: String) { PAID("Paid"), VOIDED("Voided") }
+enum class OrderStatus(val label: String) { OPEN("Unpaid"), PAID("Paid"), VOIDED("Voided") }
 
 @Serializable
 data class OrderItem(
@@ -83,9 +85,21 @@ data class Order(
     val createdBy: String = "",
     val voidedAt: Long? = null,
     val voidedBy: String? = null,
-    /** Kitchen tickets created for this order, one per station. */
+    /** Kitchen tickets created for this order, one per station per round. */
     val kitchenTicketIds: List<String> = emptyList(),
+    /** 1 for the first send to the kitchen, +1 each time items are added to an open order. */
+    val rounds: Int = 1,
+    val paidAt: Long? = null,
+    val paidBy: String? = null,
 ) {
+    /** Recomputes totals after items change, keeping the discount and tax rate. */
+    fun recalculated(): Order {
+        val sub = items.sumOf { it.lineTotal }
+        val disc = discount.coerceIn(0, sub)
+        val t = ((sub - disc) * taxPercent / 100.0).roundToLong()
+        return copy(subtotal = sub, discount = disc, tax = t, total = sub - disc + t)
+    }
+
     val change: Long get() = (amountPaid - total).coerceAtLeast(0)
     val itemCount: Int get() = items.sumOf { it.quantity }
     val itemSummary: String get() = items.joinToString(", ") { "${it.displayName} x${it.quantity}" }
@@ -254,6 +268,8 @@ data class KitchenTicket(
     val readyAt: Long? = null,
     val servedAt: Long? = null,
     val createdBy: String = "",
+    /** 1 = first send, 2+ = items added later to the same order. */
+    val round: Int = 1,
 ) {
     val isActive: Boolean get() = status == TicketStatus.NEW || status == TicketStatus.PREPARING
     /** Minutes from order to ready, once ready. */
@@ -267,7 +283,7 @@ object KitchenRouting {
      * Splits an order into one ticket per station. Items whose category isn't assigned to any
      * station go to the default "Kitchen" station, so nothing is ever lost.
      */
-    fun tickets(order: Order, stations: List<KitchenStation>): List<KitchenTicket> {
+    fun tickets(order: Order, stations: List<KitchenStation>, round: Int = 1): List<KitchenTicket> {
         val stationFor = buildMap { stations.forEach { st -> st.categoryIds.forEach { put(it, st) } } }
         val fallback = stations.firstOrNull { it.id == KitchenStation.DEFAULT_ID } ?: KitchenStation.Default
         val byId = (stations + fallback).associateBy { it.id }
@@ -276,7 +292,7 @@ object KitchenRouting {
             .mapKeys { (id, _) -> byId.getValue(id) }
             .map { (station, items) ->
                 KitchenTicket(
-                    id = "${order.id}_${station.id}",
+                    id = if (round == 1) "${order.id}_${station.id}" else "${order.id}_${station.id}_r$round",
                     orderId = order.id,
                     orderNo = order.orderNo,
                     stationId = station.id,
@@ -285,10 +301,46 @@ object KitchenRouting {
                     tableNo = order.tableNo,
                     customerName = order.customerName,
                     items = items.map { TicketItem(it.name, it.size, it.quantity, it.note) },
-                    createdAt = order.createdAt,
+                    createdAt = if (round == 1) order.createdAt else com.easypos.util.nowMillis(),
                     createdBy = order.createdBy,
+                    round = round,
                 )
             }
             .sortedBy { t -> stations.indexOfFirst { it.id == t.stationId } }
     }
+}
+
+/* ---------------- Staff and roles ---------------- */
+
+@Serializable
+enum class Role(val label: String) {
+    ADMIN("Admin"), CASHIER("Cashier"), ORDER_TAKER("Order taker"), KITCHEN("Kitchen"), PENDING("Waiting for approval");
+
+    val canManage: Boolean get() = this == ADMIN                       // menu, products, inventory, staff, settings, stations
+    val canTakePayment: Boolean get() = this == ADMIN || this == CASHIER
+    val canTakeOrders: Boolean get() = this == ADMIN || this == CASHIER || this == ORDER_TAKER
+    val canVoid: Boolean get() = this == ADMIN
+    val canExport: Boolean get() = this == ADMIN || this == CASHIER
+}
+
+@Serializable
+data class StaffMember(
+    val uid: String = "",
+    val email: String = "",
+    val name: String = "",
+    val role: Role = Role.PENDING,
+    val active: Boolean = true,
+    val createdAt: Long = 0,
+) {
+    val displayName: String get() = name.ifBlank { email.substringBefore('@') }
+}
+
+/** meta/owner: the first account becomes the admin; Firestore rules allow this only once. */
+@Serializable
+data class OwnerRecord(val uid: String = "", val createdAt: Long = 0)
+
+/** A file kept in Firebase Storage (Excel exports and backups). */
+data class CloudFile(val path: String) {
+    val name: String get() = path.substringAfterLast('/')
+    val folder: String get() = path.substringBeforeLast('/', "")
 }

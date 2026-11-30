@@ -55,7 +55,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.easypos.AppContainer
 import com.easypos.LocalAppContainer
 import com.easypos.export.ExcelExports
-import com.easypos.export.XLSX_MIME
 import com.easypos.model.Category
 import com.easypos.model.KitchenStation
 import com.easypos.model.KitchenTicket
@@ -164,13 +163,12 @@ class KitchenViewModel(private val c: AppContainer) : BaseViewModel() {
         val list = c.kitchen.fetchTickets(startOfDay(0))
         if (list.isEmpty()) { toast("No kitchen tickets today."); return@launchSafe }
         val name = ExcelExports.fileName("kitchen")
-        c.fileSaver.save(name, ExcelExports.kitchen(list), XLSX_MIME)
-        toast("Exported ${list.size} tickets to $name")
+        toast(c.export(name, ExcelExports.kitchen(list)))
     }
 }
 
 @Composable
-fun KitchenScreen(fullScreen: Boolean, onToggleFullScreen: () -> Unit) {
+fun KitchenScreen(fullScreen: Boolean, onToggleFullScreen: () -> Unit, canManageStations: Boolean = true) {
     val c = LocalAppContainer.current
     val vm = viewModel { KitchenViewModel(c) }
     val s by vm.state.collectAsState()
@@ -191,7 +189,7 @@ fun KitchenScreen(fullScreen: Boolean, onToggleFullScreen: () -> Unit) {
                     { when (it) { KitchenTab.ACTIVE -> "In progress (${s.active.size})"; KitchenTab.READY -> "Ready (${s.ready.size})"; else -> it.label } },
                     vm::setTab, Modifier.weight(1f),
                 )
-                IconButton(onClick = { showStations = true }) { Icon(Icons.Rounded.Settings, "Kitchen stations") }
+                if (canManageStations) IconButton(onClick = { showStations = true }) { Icon(Icons.Rounded.Settings, "Kitchen stations") }
                 IconButton(onClick = onToggleFullScreen) {
                     Icon(if (fullScreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, if (fullScreen) "Exit kitchen mode" else "Kitchen mode")
                 }

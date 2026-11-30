@@ -13,6 +13,10 @@ import com.easypos.model.MovementReason
 import com.easypos.model.Order
 import com.easypos.model.OrderItem
 import com.easypos.model.OrderStatus
+import com.easypos.model.OwnerRecord
+import com.easypos.model.PaymentMethod
+import com.easypos.model.Role
+import com.easypos.model.StaffMember
 import com.easypos.model.Product
 import com.easypos.model.StockMovement
 import com.easypos.model.StoreSettings
@@ -44,6 +48,8 @@ private const val MOVEMENTS = "stockMovements"
 private const val SETTINGS = "settings"
 private const val STATIONS = "stations"
 private const val TICKETS = "kitchenTickets"
+private const val STAFF = "staff"
+private const val META = "meta"
 
 private inline fun <reified T> Query.observe(): Flow<List<T>> =
     snapshots.map { snap -> snap.documents.map { it.data<T>() } }
@@ -137,15 +143,63 @@ class OrderRepository(private val db: FirebaseFirestore, private val writes: Wri
         batch.set(db.collection(ORDERS).document(order.id), order)
         tickets.forEach { batch.set(db.collection(TICKETS).document(it.id), it) }
         applyStock(batch, ingredientUsage(order.items, products, inventory), -1, MovementReason.SALE, order, inventory, now)
+        if (order.status == OrderStatus.PAID) addCustomerTotals(batch, order, +1)
+        writes.fire { batch.commit() }
+        return order to tickets
+    }
+
+    /** Live unpaid (OPEN) orders from yesterday and today, oldest first. */
+    fun observeOpen(): Flow<List<Order>> =
+        observe(com.easypos.util.startOfDay(1)).map { list -> list.filter { it.status == OrderStatus.OPEN }.sortedBy { it.createdAt } }
+
+    /** Cashier takes payment for an order that was sent to the kitchen earlier. */
+    fun settle(order: Order, method: PaymentMethod, amountPaid: Long, by: String): Order {
+        val now = nowMillis()
+        val paid = order.copy(status = OrderStatus.PAID, paymentMethod = method, amountPaid = amountPaid, paidAt = now, paidBy = by)
+        val batch = db.batch()
+        batch.update(
+            db.collection(ORDERS).document(order.id),
+            "status" to OrderStatus.PAID.name, "paymentMethod" to method.name,
+            "amountPaid" to amountPaid, "paidAt" to now, "paidBy" to by,
+        )
+        addCustomerTotals(batch, paid, +1)
+        writes.fire { batch.commit() }
+        return paid
+    }
+
+    /** Adds items to an open order: new kitchen tickets (marked as an add-on), stock deduction, new totals. */
+    fun addItems(
+        order: Order,
+        newItems: List<OrderItem>,
+        products: Map<String, Product>,
+        inventory: Map<String, InventoryItem>,
+        stations: List<KitchenStation>,
+    ): Pair<Order, List<KitchenTicket>> {
+        require(order.status == OrderStatus.OPEN) { "Only unpaid orders can take more items." }
+        val now = nowMillis()
+        val round = order.rounds + 1
+        val tickets = KitchenRouting.tickets(order.copy(items = newItems), stations, round)
+        val updated = order.copy(
+            items = order.items + newItems,
+            rounds = round,
+            kitchenTicketIds = order.kitchenTicketIds + tickets.map { it.id },
+        ).recalculated()
+        val batch = db.batch()
+        batch.set(db.collection(ORDERS).document(order.id), updated)
+        tickets.forEach { batch.set(db.collection(TICKETS).document(it.id), it) }
+        applyStock(batch, ingredientUsage(newItems, products, inventory), -1, MovementReason.SALE, updated, inventory, now)
+        writes.fire { batch.commit() }
+        return updated to tickets
+    }
+
+    private fun addCustomerTotals(batch: WriteBatch, order: Order, sign: Int) {
         order.customerId?.let { id ->
             batch.update(
                 db.collection(CUSTOMERS).document(id),
-                "ordersCount" to FieldValue.increment(1),
-                "totalSpent" to FieldValue.increment(order.total.toInt()),
+                "ordersCount" to FieldValue.increment(sign),
+                "totalSpent" to FieldValue.increment((order.total * sign).toInt()),
             )
         }
-        writes.fire { batch.commit() }
-        return order to tickets
     }
 
     /** Marks an order as voided and puts its ingredients back into stock. */
@@ -163,13 +217,7 @@ class OrderRepository(private val db: FirebaseFirestore, private val writes: Wri
             batch.update(db.collection(TICKETS).document(id), "status" to TicketStatus.CANCELLED.name)
         }
         applyStock(batch, ingredientUsage(order.items, products, inventory), +1, MovementReason.VOID_RESTORE, order, inventory, now)
-        order.customerId?.let { id ->
-            batch.update(
-                db.collection(CUSTOMERS).document(id),
-                "ordersCount" to FieldValue.increment(-1),
-                "totalSpent" to FieldValue.increment(-order.total.toInt()),
-            )
-        }
+        if (order.status == OrderStatus.PAID) addCustomerTotals(batch, order, -1)
         writes.fire { batch.commit() }
     }
 
@@ -323,6 +371,38 @@ class KitchenRepository(private val db: FirebaseFirestore, private val writes: W
             }
         }
     }
+}
+
+class StaffRepository(private val db: FirebaseFirestore, private val writes: Writes) {
+    fun member(uid: String): Flow<StaffMember?> =
+        db.collection(STAFF).document(uid).snapshots.map { if (it.exists) it.data<StaffMember>() else null }
+
+    fun all(): Flow<List<StaffMember>> = db.collection(STAFF).observe<StaffMember>().map { l -> l.sortedBy { it.displayName.lowercase() } }
+
+    /**
+     * Creates the staff profile on first sign-in. The very first account becomes Admin (the rules
+     * allow claiming meta/owner only once); everyone after that waits for an admin to give them a role.
+     */
+    suspend fun ensureProfile(uid: String, email: String, name: String) {
+        val ref = db.collection(STAFF).document(uid)
+        if (ref.get().exists) return
+        val now = nowMillis()
+        val ownerRef = db.collection(META).document("owner")
+        if (!ownerRef.get().exists) {
+            val batch = db.batch()
+            batch.set(ownerRef, OwnerRecord(uid, now))
+            batch.set(ref, StaffMember(uid, email, name, Role.ADMIN, true, now))
+            try {
+                batch.commit()
+                return
+            } catch (e: Throwable) {
+                // Someone else claimed ownership first; fall through and register as pending.
+            }
+        }
+        ref.set(StaffMember(uid, email, name, Role.PENDING, true, now))
+    }
+
+    fun update(member: StaffMember) = writes.fire { db.collection(STAFF).document(member.uid).set(member) }
 }
 
 class SettingsRepository(private val db: FirebaseFirestore, private val writes: Writes) {

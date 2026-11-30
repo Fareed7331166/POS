@@ -22,7 +22,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.easypos.AppContainer
 import com.easypos.LocalAppContainer
 import com.easypos.export.ExcelExports
-import com.easypos.export.XLSX_MIME
 import com.easypos.model.Customer
 import com.easypos.ui.components.BaseViewModel
 import com.easypos.ui.components.CellText
@@ -77,8 +76,7 @@ class CustomersViewModel(private val c: AppContainer) : BaseViewModel() {
         val rows = state.value.filtered
         if (rows.isEmpty()) { toast("No customers to export."); return@launchSafe }
         val name = ExcelExports.fileName("customers")
-        c.fileSaver.save(name, ExcelExports.customers(rows), XLSX_MIME)
-        toast("Exported ${rows.size} customers to $name")
+        toast(c.export(name, ExcelExports.customers(rows)))
     }
 }
 
@@ -127,7 +125,7 @@ fun CustomersScreen() {
         CustomerDialog(
             customer,
             onSave = { if (vm.save(it)) editing = null },
-            onDelete = if (customer.id.isNotBlank()) ({ deleting = customer }) else null,
+            onDelete = if (customer.id.isNotBlank() && c.role.canManage) ({ deleting = customer }) else null,
             onDismiss = { editing = null },
         )
     }

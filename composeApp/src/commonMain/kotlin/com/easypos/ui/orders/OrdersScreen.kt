@@ -24,7 +24,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.easypos.AppContainer
 import com.easypos.LocalAppContainer
 import com.easypos.export.ExcelExports
-import com.easypos.export.XLSX_MIME
 import com.easypos.model.InventoryItem
 import com.easypos.model.Order
 import com.easypos.model.OrderStatus
@@ -118,8 +117,7 @@ class OrdersViewModel(private val c: AppContainer) : BaseViewModel() {
         val rows = if (s.search.isBlank()) all else s.copy(orders = all).filtered
         if (rows.isEmpty()) { toast("No orders to export for this filter."); return@launchSafe }
         val name = ExcelExports.fileName("orders_${s.range.name.lowercase()}")
-        c.fileSaver.save(name, ExcelExports.orders(rows), XLSX_MIME)
-        toast("Exported ${rows.size} orders to $name")
+        toast(c.export(name, ExcelExports.orders(rows)))
     }
 
     fun print(order: Order) = launchSafe {
@@ -168,8 +166,11 @@ fun OrdersScreen() {
                     Col("Payment", 0.8f) { CellText(it.paymentMethod.label) },
                     Col("Total", 1f, Alignment.End) { CellText(it.total.money(), bold = true) },
                     Col("Status", 0.8f, Alignment.End) {
-                        if (it.status == OrderStatus.PAID) StatusChip("Paid", PosColors.Green, PosColors.GreenSoft)
-                        else StatusChip("Voided", PosColors.Danger, PosColors.DangerSoft)
+                        when (it.status) {
+                            OrderStatus.PAID -> StatusChip("Paid", PosColors.Green, PosColors.GreenSoft)
+                            OrderStatus.OPEN -> StatusChip("Unpaid", PosColors.Amber, PosColors.AmberSoft)
+                            OrderStatus.VOIDED -> StatusChip("Voided", PosColors.Danger, PosColors.DangerSoft)
+                        }
                     },
                 ),
                 footer = {
@@ -185,7 +186,7 @@ fun OrdersScreen() {
         val live = s.orders.firstOrNull { it.id == order.id } ?: order
         ReceiptDialog(
             live, s.settings, onPrint = { vm.print(live) }, onDismiss = { selected = null },
-            extraAction = if (live.status == OrderStatus.PAID) ({
+            extraAction = if (live.status != OrderStatus.VOIDED && c.role.canVoid) ({
                 TextButton(onClick = { confirmVoid = live }) { Text("Void order", color = PosColors.Danger) }
             }) else null,
         )

@@ -1,51 +1,92 @@
 rules_version = '2';
 
-// Easy POS Firestore rules.
-// Any signed-in staff account can use the POS. History (orders, tickets, stock log) can't be
-// deleted, and only status fields can change after creation, so records stay auditable.
-// Before going live, add roles: e.g. /staff/{uid} { role: "manager" | "cashier" | "kitchen" }
-// and limit menu, settings, stations, voids and inventory edits to managers.
+// Easy POS Firestore rules with staff roles.
+// Roles live in /staff/{uid}.role: ADMIN, CASHIER, ORDER_TAKER, KITCHEN, PENDING.
+// The first account claims /meta/owner and becomes ADMIN; everyone else starts as PENDING.
 service cloud.firestore {
   match /databases/{database}/documents {
 
     function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/staff/$(request.auth.uid)).data; }
+    function active() { return signedIn() && exists(/databases/$(database)/documents/staff/$(request.auth.uid)) && me().active == true && me().role != 'PENDING'; }
+    function isRole(roles) { return active() && me().role in roles; }
+    function admin() { return isRole(['ADMIN']); }
+    function cashier() { return isRole(['ADMIN', 'CASHIER']); }
+    function takesOrders() { return isRole(['ADMIN', 'CASHIER', 'ORDER_TAKER']); }
     function onlyChanges(fields) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
     }
 
-    // Menu, customers, stations, settings: normal edits.
-    match /categories/{id}  { allow read, write: if signedIn(); }
-    match /products/{id}    { allow read, write: if signedIn(); }
-    match /customers/{id}   { allow read, write: if signedIn(); }
-    match /stations/{id}    { allow read, write: if signedIn(); }
-    match /settings/{id}    { allow read, write: if signedIn(); }
-
-    // Inventory items can be edited and deleted; quantity changes come with a stockMovements entry.
-    match /inventory/{id}   { allow read, write: if signedIn(); }
-
-    // Orders: created once, then only voided. Never deleted.
-    match /orders/{id} {
+    // ---- Staff and ownership ----
+    match /meta/owner {
       allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.total is int
-        && request.resource.data.items is list
-        && request.resource.data.items.size() > 0;
-      allow update: if signedIn() && onlyChanges(['status', 'voidedAt', 'voidedBy']);
-      allow delete: if false;
-    }
-
-    // Kitchen tickets: created with the order; the kitchen only updates progress fields.
-    match /kitchenTickets/{id} {
-      allow read: if signedIn();
-      allow create: if signedIn();
-      allow update: if signedIn() && onlyChanges(['status', 'items', 'startedAt', 'readyAt', 'servedAt']);
-      allow delete: if false;
-    }
-
-    // Stock log is append-only.
-    match /stockMovements/{id} {
-      allow read, create: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
       allow update, delete: if false;
+    }
+    match /staff/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || admin());
+      // Self sign-up: PENDING, or ADMIN only while claiming meta/owner in the same batch.
+      allow create: if signedIn() && request.auth.uid == uid && (
+        request.resource.data.role == 'PENDING' ||
+        (request.resource.data.role == 'ADMIN'
+          && !exists(/databases/$(database)/documents/meta/owner)
+          && getAfter(/databases/$(database)/documents/meta/owner).data.uid == request.auth.uid)
+      );
+      allow update: if admin();
+      allow delete: if false;
+    }
+
+    // ---- Admin-managed data, readable by all active staff ----
+    match /categories/{id} { allow read: if active(); allow write: if admin(); }
+    match /products/{id}   { allow read: if active(); allow write: if admin(); }
+    match /stations/{id}   { allow read: if active(); allow write: if admin(); }
+    match /settings/{id}   { allow read: if active(); allow write: if admin(); }
+
+    // Inventory: admin edits everything; sales and voids only move quantity.
+    match /inventory/{id} {
+      allow read: if active();
+      allow create, delete: if admin();
+      allow update: if admin() || (takesOrders() && onlyChanges(['quantity', 'updatedAt']));
+    }
+    match /stockMovements/{id} {
+      allow read: if active();
+      allow create: if takesOrders();
+      allow update, delete: if false;
+    }
+
+    // Customers: cashiers manage them; order totals update when a bill is paid.
+    match /customers/{id} {
+      allow read: if takesOrders();
+      allow create, update: if cashier();
+      allow delete: if admin();
+    }
+
+    // ---- Orders ----
+    match /orders/{id} {
+      allow read: if active();
+      // Order takers create unpaid orders; only cashiers/admins create paid ones.
+      allow create: if takesOrders()
+        && request.resource.data.items is list && request.resource.data.items.size() > 0
+        && request.resource.data.total is int
+        && (request.resource.data.status == 'OPEN' || (request.resource.data.status == 'PAID' && cashier()));
+      allow update: if
+        // add items to an unpaid order
+        (takesOrders() && resource.data.status == 'OPEN' && request.resource.data.status == 'OPEN'
+          && onlyChanges(['items', 'subtotal', 'discount', 'tax', 'total', 'kitchenTicketIds', 'rounds']))
+        // take payment
+        || (cashier() && resource.data.status == 'OPEN' && request.resource.data.status == 'PAID'
+          && onlyChanges(['status', 'paymentMethod', 'amountPaid', 'paidAt', 'paidBy']))
+        // void / cancel
+        || (admin() && request.resource.data.status == 'VOIDED' && onlyChanges(['status', 'voidedAt', 'voidedBy']));
+      allow delete: if false;
+    }
+
+    // ---- Kitchen ----
+    match /kitchenTickets/{id} {
+      allow read: if active();
+      allow create: if takesOrders();
+      allow update: if active() && onlyChanges(['status', 'items', 'startedAt', 'readyAt', 'servedAt']);
+      allow delete: if false;
     }
   }
 }

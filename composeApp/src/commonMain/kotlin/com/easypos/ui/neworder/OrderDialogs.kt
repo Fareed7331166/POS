@@ -141,32 +141,49 @@ fun CustomerPickerDialog(customers: List<Customer>, onPick: (Customer?) -> Unit,
     )
 }
 
+data class SummaryLine(val name: String, val qty: Int, val unitPrice: Long, val total: Long)
+
+data class PaymentSummary(
+    val lines: List<SummaryLine>,
+    val subtotal: Long,
+    val discount: Long,
+    val taxPercent: Double,
+    val tax: Long,
+    val total: Long,
+) {
+    companion object {
+        fun of(o: Order) = PaymentSummary(
+            o.items.map { SummaryLine(it.displayName, it.quantity, it.unitPrice, it.lineTotal) },
+            o.subtotal, o.discount, o.taxPercent, o.tax, o.total,
+        )
+    }
+}
+
+/** Payment step used for new orders and for open bills. */
 @Composable
-fun ConfirmOrderDialog(s: NewOrderState, onDismiss: () -> Unit, onConfirm: (PaymentMethod, Long) -> Unit) {
+fun ConfirmOrderDialog(summary: PaymentSummary, onDismiss: () -> Unit, onConfirm: (PaymentMethod, Long) -> Unit, title: String = "Order confirmation") {
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
-    var cashText by remember { mutableStateOf(s.total.plainMajor()) }
+    var cashText by remember { mutableStateOf(summary.total.plainMajor()) }
     val cash = parseMoney(cashText) ?: 0L
-    val canConfirm = method != PaymentMethod.CASH || cash >= s.total
+    val canConfirm = method != PaymentMethod.CASH || cash >= summary.total
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Column {
-                Text("Order confirmation")
+                Text(title)
                 Text("Check the order, then take payment.", style = MaterialTheme.typography.bodySmall, color = PosColors.Muted)
             }
         },
         text = {
             Column(Modifier.widthIn(max = 560.dp).verticalScroll(rememberScrollState())) {
                 ItemTableHeader()
-                s.cart.forEach { line ->
-                    ItemTableRow(line.product.name + (line.size?.let { " (${it.name})" } ?: ""), line.qty, line.unitPrice, line.total)
-                }
+                summary.lines.forEach { ItemTableRow(it.name, it.qty, it.unitPrice, it.total) }
                 Spacer(Modifier.height(8.dp))
-                SummaryRow("Subtotal", s.subtotal.money())
-                if (s.discount > 0) SummaryRow("Discount", "-" + s.discount.money())
-                if (s.tax > 0) SummaryRow("Tax (${s.settings.taxPercent.fmt2()}%)", s.tax.money())
-                SummaryRow("Total", s.total.money(), emphasize = true)
+                SummaryRow("Subtotal", summary.subtotal.money())
+                if (summary.discount > 0) SummaryRow("Discount", "-" + summary.discount.money())
+                if (summary.tax > 0) SummaryRow("Tax (${summary.taxPercent.fmt2()}%)", summary.tax.money())
+                SummaryRow("Total", summary.total.money(), emphasize = true)
                 Spacer(Modifier.height(12.dp))
                 Text("Payment method", style = MaterialTheme.typography.labelMedium, color = PosColors.Muted)
                 Spacer(Modifier.height(6.dp))
@@ -175,8 +192,8 @@ fun ConfirmOrderDialog(s: NewOrderState, onDismiss: () -> Unit, onConfirm: (Paym
                     Spacer(Modifier.height(10.dp))
                     PosTextField(cashText, { cashText = it }, "Cash received", Modifier.fillMaxWidth(), KeyboardType.Decimal)
                     Text(
-                        if (cash >= s.total) "Change to return: ${(cash - s.total).money()}" else "Cash received is less than the total.",
-                        color = if (cash >= s.total) PosColors.Green else PosColors.Danger,
+                        if (cash >= summary.total) "Change to return: ${(cash - summary.total).money()}" else "Cash received is less than the total.",
+                        color = if (cash >= summary.total) PosColors.Green else PosColors.Danger,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -259,7 +276,8 @@ fun ReceiptDialog(
                 if (order.discount > 0) SummaryRow("Discount", "-" + order.discount.money())
                 if (order.tax > 0) SummaryRow("Tax (${order.taxPercent.fmt2()}%)", order.tax.money())
                 SummaryRow("Grand total", order.total.money(), emphasize = true)
-                SummaryRow("Paid (${order.paymentMethod.label})", order.amountPaid.money())
+                if (order.status == OrderStatus.OPEN) SummaryRow("Payment", "Not paid yet")
+                else SummaryRow("Paid (${order.paymentMethod.label})", order.amountPaid.money())
                 if (order.change > 0) SummaryRow("Change", order.change.money())
                 Spacer(Modifier.height(12.dp))
                 CenterLine(settings.receiptFooter)

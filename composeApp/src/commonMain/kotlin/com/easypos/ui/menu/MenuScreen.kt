@@ -46,7 +46,6 @@ import com.easypos.AppContainer
 import com.easypos.LocalAppContainer
 import com.easypos.data.SampleData
 import com.easypos.export.ExcelExports
-import com.easypos.export.XLSX_MIME
 import com.easypos.model.Category
 import com.easypos.model.InventoryItem
 import com.easypos.model.Product
@@ -69,7 +68,10 @@ import com.easypos.ui.components.PrimaryButton
 import com.easypos.ui.components.ProductImage
 import com.easypos.ui.components.ScreenHeader
 import com.easypos.ui.theme.PosColors
+import com.easypos.platform.rememberImagePicker
 import com.easypos.util.money
+import com.easypos.util.newId
+import com.easypos.util.nowMillis
 import com.easypos.util.parseMoney
 import com.easypos.util.plainMajor
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -119,7 +121,33 @@ class MenuViewModel(private val c: AppContainer) : BaseViewModel() {
         }
     }
 
-    fun deleteProduct(p: Product) { c.menu.deleteProduct(p.id); toast("${p.name} deleted") }
+    fun deleteProduct(p: Product) {
+        c.menu.deleteProduct(p.id)
+        if (p.imagePath.isNotBlank()) launchSafe { c.cloud.delete(p.imagePath) }
+        toast("${p.name} deleted")
+    }
+
+    var uploading by mutableStateOf(false)
+        private set
+
+    /** Uploads a product photo to Firebase Storage; [onDone] receives the download URL and storage path. */
+    fun uploadPhoto(productId: String, bytes: ByteArray, previousPath: String, onDone: (url: String, path: String) -> Unit) {
+        if (bytes.size > 3 * 1024 * 1024) { toast("Choose a photo under 3 MB."); return }
+        uploading = true
+        launchSafe {
+            try {
+                val path = "products/$productId-${nowMillis()}.jpg"
+                val url = c.cloud.upload(path, bytes, "image/jpeg")
+                onDone(url, path)
+                if (previousPath.isNotBlank() && previousPath != path) runCatching { c.cloud.delete(previousPath) }
+                toast("Photo uploaded")
+            } finally {
+                uploading = false
+            }
+        }
+    }
+
+    fun deletePhoto(path: String) { if (path.isNotBlank()) launchSafe { c.cloud.delete(path) } }
 
     fun toggleAvailable(p: Product) = c.menu.saveProduct(p.copy(available = !p.available))
 
@@ -137,8 +165,7 @@ class MenuViewModel(private val c: AppContainer) : BaseViewModel() {
         val s = state.value
         if (s.products.isEmpty()) { toast("No products to export."); return@launchSafe }
         val name = ExcelExports.fileName("menu")
-        c.fileSaver.save(name, ExcelExports.menu(s.categories, s.products, s.inventory), XLSX_MIME)
-        toast("Exported menu to $name")
+        toast(c.export(name, ExcelExports.menu(s.categories, s.products, s.inventory)))
     }
 }
 
@@ -157,7 +184,7 @@ fun MenuScreen() {
         ScreenHeader("Menu", "${s.categories.size} categories  |  ${s.products.size} products") {
             if (s.loaded && s.products.isEmpty()) OutlinedButton(onClick = vm::loadSample) { Text("Load sample menu") }
             ExportButton(vm::export)
-            PrimaryButton("Add product", { editingProduct = Product(categoryId = s.categoryFilter ?: s.categories.firstOrNull()?.id ?: "") }, color = PosColors.Green)
+            PrimaryButton("Add product", { editingProduct = Product(id = newId(), categoryId = s.categoryFilter ?: s.categories.firstOrNull()?.id ?: "") }, color = PosColors.Green)
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val wide = maxWidth >= 900.dp
@@ -228,9 +255,10 @@ fun MenuScreen() {
     }
     editingProduct?.let { p ->
         ProductDialog(
-            p, s.categories, s.inventory,
+            p, s.categories, s.inventory, vm,
             onSave = { vm.saveProduct(it); if (it.name.isNotBlank() && it.categoryId.isNotBlank() && it.price > 0) editingProduct = null },
-            onDelete = if (p.id.isNotBlank()) ({ deletingProduct = p }) else null,
+            isNew = s.products.none { it.id == p.id },
+            onDelete = if (s.products.any { it.id == p.id }) ({ deletingProduct = p }) else null,
             onDismiss = { editingProduct = null },
         )
     }
@@ -289,6 +317,8 @@ private fun ProductDialog(
     initial: Product,
     categories: List<Category>,
     inventory: List<InventoryItem>,
+    vm: MenuViewModel,
+    isNew: Boolean,
     onSave: (Product) -> Unit,
     onDelete: (() -> Unit)?,
     onDismiss: () -> Unit,
@@ -298,19 +328,23 @@ private fun ProductDialog(
     var sub by remember { mutableStateOf(initial.subCategory) }
     var price by remember { mutableStateOf(if (initial.price > 0) initial.price.plainMajor() else "") }
     var imageUrl by remember { mutableStateOf(initial.imageUrl) }
+    var imagePath by remember { mutableStateOf(initial.imagePath) }
+    val pickPhoto = rememberImagePicker { bytes ->
+        if (bytes != null) vm.uploadPhoto(initial.id, bytes, imagePath) { url, path -> imageUrl = url; imagePath = path }
+    }
     var available by remember { mutableStateOf(initial.available) }
     var sizes by remember { mutableStateOf(initial.sizes.joinToString(", ") { "${it.name}=${it.priceDelta.plainMajor()}" }) }
     val recipe = remember { mutableStateListOf<RecipeLine>().apply { addAll(initial.recipe) } }
     val category = categories.firstOrNull { it.id == categoryId }
 
     FormDialog(
-        title = if (initial.id.isBlank()) "Add product" else "Edit product",
+        title = if (isNew) "Add product" else "Edit product",
         onDismiss = onDismiss, confirmText = "Save product",
         onConfirm = {
             onSave(
                 initial.copy(
                     name = name, categoryId = categoryId, subCategory = sub, price = parseMoney(price) ?: 0,
-                    imageUrl = imageUrl.trim(), available = available, sizes = parseSizes(sizes),
+                    imageUrl = imageUrl.trim(), imagePath = imagePath, available = available, sizes = parseSizes(sizes),
                     recipe = recipe.filter { it.inventoryItemId.isNotBlank() && it.quantity > 0 },
                 ),
             )
@@ -327,7 +361,19 @@ private fun ProductDialog(
         }
         PosTextField(price, { price = it }, "Price", Modifier.fillMaxWidth(), KeyboardType.Decimal)
         PosTextField(sizes, { sizes = it }, "Sizes (optional)", Modifier.fillMaxWidth(), supportingText = "Name=extra price, e.g. Regular=0, Large=150")
-        PosTextField(imageUrl, { imageUrl = it }, "Image URL (optional)", Modifier.fillMaxWidth(), KeyboardType.Uri)
+        Text("Photo", style = MaterialTheme.typography.labelMedium, color = PosColors.Muted)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ProductImage(imageUrl, name.ifBlank { "?" }, Modifier.size(72.dp))
+            Column {
+                OutlinedButton(onClick = pickPhoto, enabled = !vm.uploading) {
+                    Text(if (vm.uploading) "Uploading..." else if (imageUrl.isBlank()) "Upload photo" else "Change photo")
+                }
+                if (imageUrl.isNotBlank()) TextButton(onClick = { vm.deletePhoto(imagePath); imageUrl = ""; imagePath = "" }) {
+                    Text("Remove photo", color = PosColors.Danger)
+                }
+            }
+        }
+        Text("Photos are stored in Firebase Storage and show on every device.", style = MaterialTheme.typography.bodySmall, color = PosColors.Muted)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("On sale", Modifier.weight(1f))
             Switch(checked = available, onCheckedChange = { available = it })

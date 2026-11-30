@@ -1,0 +1,30 @@
+rules_version = '2';
+
+// Firebase Storage: product photos and Excel exports / backups.
+// Uses the staff roles stored in Firestore (cross-service rules; the CLI asks to grant access on first deploy).
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function role() {
+      return firestore.get(/databases/(default)/documents/staff/$(request.auth.uid)).data.role;
+    }
+    function isRole(roles) { return signedIn() && role() in roles; }
+
+    // Product photos: everyone signed in can see them, only admins upload or delete.
+    match /products/{file} {
+      allow read: if signedIn();
+      allow create, update: if isRole(['ADMIN'])
+        && request.resource.size < 3 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+      allow delete: if isRole(['ADMIN']);
+    }
+
+    // Excel exports and full backups: cashiers and admins.
+    match /exports/{allPaths=**} {
+      allow read, create: if isRole(['ADMIN', 'CASHIER']) && (request.resource == null || request.resource.size < 20 * 1024 * 1024);
+      allow update, delete: if isRole(['ADMIN']);
+    }
+
+    match /{allPaths=**} { allow read, write: if false; }
+  }
+}

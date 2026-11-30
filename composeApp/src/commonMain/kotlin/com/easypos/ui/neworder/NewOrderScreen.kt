@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.easypos.LocalAppContainer
+import com.easypos.model.Order
 import com.easypos.model.OrderType
 import com.easypos.model.Product
 import com.easypos.ui.components.CategoryIcons
@@ -81,11 +83,12 @@ import com.easypos.util.nowMillis
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NewOrderScreen(onOpenMenu: () -> Unit) {
+fun NewOrderScreen(onOpenMenu: () -> Unit, appendTo: Order? = null, onAppendFinished: () -> Unit = {}) {
     val c = LocalAppContainer.current
     val vm = viewModel { NewOrderViewModel(c) }
     val s by vm.state.collectAsState()
     CollectMessages(vm.messages)
+    LaunchedEffect(appendTo?.id) { if (appendTo != null) vm.startAppend(appendTo) }
 
     var sizePickerFor by remember { mutableStateOf<Product?>(null) }
     var showCustomerPicker by remember { mutableStateOf(false) }
@@ -107,6 +110,8 @@ fun NewOrderScreen(onOpenMenu: () -> Unit) {
                     onPay = { showConfirm = true },
                     modifier = Modifier.width(370.dp).fillMaxHeight(),
                     onEditNote = { noteFor = it },
+                    onSendToKitchen = { vm.sendToKitchen(onAppendFinished) },
+                    onCancelAppend = { vm.cancelAppend(); onAppendFinished() },
                 )
             }
         } else {
@@ -138,6 +143,8 @@ fun NewOrderScreen(onOpenMenu: () -> Unit) {
                 onPay = { showCartSheet = false; showConfirm = true },
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f).padding(horizontal = 12.dp),
                 onEditNote = { noteFor = it },
+                onSendToKitchen = { showCartSheet = false; vm.sendToKitchen(onAppendFinished) },
+                onCancelAppend = { showCartSheet = false; vm.cancelAppend(); onAppendFinished() },
             )
         }
     }
@@ -149,7 +156,7 @@ fun NewOrderScreen(onOpenMenu: () -> Unit) {
         CustomerPickerDialog(s.customers, onPick = { vm.setCustomer(it); showCustomerPicker = false }, onDismiss = { showCustomerPicker = false })
     }
     if (showConfirm) {
-        ConfirmOrderDialog(s, onDismiss = { showConfirm = false }, onConfirm = { method, paid -> vm.placeOrder(method, paid); showConfirm = false })
+        ConfirmOrderDialog(vm.paymentSummary(), onDismiss = { showConfirm = false }, onConfirm = { method, paid -> vm.placeOrder(method, paid); showConfirm = false })
     }
     noteFor?.let { line ->
         NoteDialog(line, onSave = { vm.setNote(line.key, it); noteFor = null }, onDismiss = { noteFor = null })
@@ -264,10 +271,22 @@ fun OrderPanel(
     onPay: () -> Unit,
     modifier: Modifier,
     onEditNote: (CartLine) -> Unit = {},
+    onSendToKitchen: () -> Unit = {},
+    onCancelAppend: () -> Unit = {},
 ) {
     PosCard(modifier) {
         Column(Modifier.fillMaxSize().padding(14.dp)) {
-            Text("New order  |  ${nowMillis().formatDateTime()}", style = MaterialTheme.typography.labelSmall, color = PosColors.Muted)
+            val target = s.appendTo
+            if (target != null) {
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(PosColors.OrangeSoft).padding(10.dp)) {
+                    Text(
+                        "Adding items to order #${target.orderNo}" + (target.tableNo?.let { ", table $it" } ?: ""),
+                        color = PosColors.Orange, style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+            } else {
+                Text("New order  |  ${nowMillis().formatDateTime()}", style = MaterialTheme.typography.labelSmall, color = PosColors.Muted)
+            }
             Spacer(Modifier.height(8.dp))
             PillGroup(OrderType.entries, s.orderType, { it.label }, vm::setOrderType)
             Spacer(Modifier.height(8.dp))
@@ -349,7 +368,18 @@ fun OrderPanel(
             vm.validate()?.takeIf { s.cart.isNotEmpty() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = PosColors.Danger, modifier = Modifier.padding(bottom = 6.dp))
             }
-            PrimaryButton("Payments", onPay, Modifier.fillMaxWidth(), enabled = s.cart.isNotEmpty() && vm.validate() == null, color = PosColors.Green)
+            val ready = s.cart.isNotEmpty() && vm.validate() == null
+            when {
+                s.appendTo != null -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onCancelAppend, modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp)) { Text("Cancel") }
+                    PrimaryButton("Add to order", onSendToKitchen, Modifier.weight(2f), enabled = ready)
+                }
+                vm.role.canTakePayment -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton("Send to kitchen", onSendToKitchen, Modifier.weight(1f), enabled = ready)
+                    PrimaryButton("Payments", onPay, Modifier.weight(1f), enabled = ready, color = PosColors.Green)
+                }
+                else -> PrimaryButton("Send to kitchen", onSendToKitchen, Modifier.fillMaxWidth(), enabled = ready)
+            }
         }
     }
 }

@@ -24,7 +24,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.easypos.AppContainer
 import com.easypos.LocalAppContainer
 import com.easypos.export.ExcelExports
-import com.easypos.export.XLSX_MIME
 import com.easypos.model.Order
 import com.easypos.model.StoreSettings
 import com.easypos.model.ZReport
@@ -83,8 +82,7 @@ class CashierViewModel(private val c: AppContainer) : BaseViewModel() {
     fun export() = launchSafe {
         val s = state.value
         val name = "z_report_${startOfDay(s.daysAgo).formatDate()}.xlsx"
-        c.fileSaver.save(name, ExcelExports.zReport(s.report, s.orders), XLSX_MIME)
-        toast("Exported $name")
+        toast(c.export(name, ExcelExports.zReport(s.report, s.orders)))
     }
 }
 

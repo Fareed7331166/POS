@@ -5,6 +5,18 @@ UI follows the "POS Restaurant (Community)" Figma file. Project layout and versi
 [ComposeXPOS](https://github.com/ShaoWenbinSaleh/ComposeXPOS) (MIT); the Gradle wrapper is copied from it.
 
 ## Features
+- **Staff roles** (enforced in the app and in Firestore/Storage rules):
+
+  | Role | Can do |
+  |---|---|
+  | Admin | Everything: add, edit and delete products and categories, inventory, kitchen stations, settings, staff, voids, cloud backups |
+  | Cashier | Take orders and payments, settle open bills, orders history, customers, kitchen view, end of day, exports |
+  | Order taker | Take orders and send them to the kitchen (no payment), add items to open bills, see what's ready |
+  | Kitchen | Kitchen screen only, in full-screen kitchen mode |
+
+  The first account to sign up becomes Admin. Others sign up on their own device and wait until the admin gives them a role on the **Staff** screen.
+- **Pay later**: "Send to kitchen" creates an unpaid order; **Open bills** shows every unpaid table with kitchen progress, *Add items* (sent to the kitchen as an add-on ticket), *Print bill* and *Take payment*.
+- **Firebase Storage**: product photos uploaded from the phone or computer (resized on Android/iOS), and a cloud copy of every Excel export plus one-tap **Back up everything now** (Settings), downloadable from any device.
 - **New order**: category rail, sub-category filters, search, product grid, sizes, dine-in / takeaway / delivery, table number, customer, discount, tax, cash / card / wallet payment with change, on-screen receipt, print bill and receipt.
 - **Orders**: Today / 7 days / 30 days / All, search, load more, reprint, void (restores stock).
 - **Customers**: add, edit, delete, search, order count and total spent updated automatically.
@@ -44,8 +56,9 @@ iosApp/iosApp/    SwiftUI host (iOSApp.swift, ContentView.swift)
 
 ## Setup
 1. **Firebase**: follow [docs/FIRESTORE.md](docs/FIRESTORE.md). In short: create a project, enable
-   **Firestore** and **Authentication > Email/Password**, put your project id in `.firebaserc`,
-   then run `firebase deploy --only firestore` to publish `firestore.rules` and `firestore.indexes.json`.
+   **Firestore**, **Storage** and **Authentication > Email/Password**, put your project id in `.firebaserc`,
+   then run `firebase deploy --only firestore,storage` to publish the rules.
+   Storage needs the **Blaze (pay-as-you-go)** plan for new projects; it still has a free monthly allowance.
 2. **Android**: add an Android app with package `com.easypos`, download `google-services.json` into `composeApp/`.
    Run `./gradlew :composeApp:installDebug` or use Android Studio.
 3. **Web**: add a Web app in Firebase, paste its config into `composeApp/src/jsMain/kotlin/com/easypos/main.kt`.
@@ -57,7 +70,7 @@ iosApp/iosApp/    SwiftUI host (iOSApp.swift, ContentView.swift)
    - Add an iOS app in Firebase, put `GoogleService-Info.plist` in the iosApp target.
    - In Xcode add the Swift package `https://github.com/firebase/firebase-ios-sdk` with **FirebaseCore**,
      **FirebaseAuth** and **FirebaseFirestore** (the GitLive SDK links against these).
-5. Sign in (or tap *Create an account*), open **Menu > Load sample menu** (also creates Bar, Kitchen and
+5. Create the first account (it becomes Admin), open **Menu > Load sample menu** (also creates Bar, Kitchen and
    Bakery stations), take an order, and watch it appear on the **Kitchen** tab. For a kitchen tablet,
    sign in on it, open Kitchen, pick its station and tap the full-screen icon.
 
@@ -71,6 +84,8 @@ iosApp/iosApp/    SwiftUI host (iOSApp.swift, ContentView.swift)
 | `stockMovements` | Log of every stock change: sale, purchase, wastage, count, void restore. |
 | `kitchenTickets` | One ticket per order per station, with item checklist and timestamps. |
 | `stations` | Kitchen stations and the categories each prepares. |
+| `staff`, `meta/owner` | Staff profiles with roles; `meta/owner` marks the first admin. |
+| Storage `products/`, `exports/` | Product photos; Excel exports and backups by date. |
 | `settings/store` | One shared settings document. |
 
 - Money is stored as whole paisa (`Long`), never `Double`.
