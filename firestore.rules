@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// Easy POS Firestore rules with staff roles.
+// AURA POS Firestore rules with staff roles.
 // Roles live in /staff/{uid}.role: ADMIN, CASHIER, ORDER_TAKER, KITCHEN, PENDING.
 // The first account claims /meta/owner and becomes ADMIN; everyone else starts as PENDING.
 service cloud.firestore {
@@ -19,21 +19,31 @@ service cloud.firestore {
 
     // ---- Staff and ownership ----
     match /meta/owner {
-      allow read: if signedIn();
+      // Readable before sign-in so the login screen knows whether first-time setup is needed.
+      allow read: if true;
       allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
       allow update, delete: if false;
     }
+    // Staff profiles: login = Firebase Authentication, role = this document.
     match /staff/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || admin());
-      // Self sign-up: PENDING, or ADMIN only while claiming meta/owner in the same batch.
-      allow create: if signedIn() && request.auth.uid == uid && (
+      allow create: if admin() || (signedIn() && request.auth.uid == uid && (
+        // someone who signed in without a profile waits for a role
         request.resource.data.role == 'PENDING' ||
+        // first-time setup: ADMIN only while claiming meta/owner in the same batch
         (request.resource.data.role == 'ADMIN'
           && !exists(/databases/$(database)/documents/meta/owner)
           && getAfter(/databases/$(database)/documents/meta/owner).data.uid == request.auth.uid)
-      );
-      allow update: if admin();
+      ));
+      allow update: if admin() || (request.auth.uid == uid && onlyChanges(['lastLoginAt']));
       allow delete: if false;
+    }
+
+    // Media library: index of files in Firebase Storage (photos, exports, backups).
+    match /media/{id} {
+      allow read: if active();
+      allow create, update: if cashier();
+      allow delete: if admin();
     }
 
     // ---- Admin-managed data, readable by all active staff ----

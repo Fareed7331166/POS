@@ -6,7 +6,7 @@
 
     <application
         android:name=".PosApp"
-        android:label="Easy POS"
+        android:label="AURA POS"
         android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 

@@ -8,9 +8,9 @@
 3b. **Build > Storage > Get started** (product photos and backups). New Storage buckets need the
    Blaze plan; it keeps a free monthly allowance, and you can set a budget alert in Google Cloud.
 4. Register the apps (Project settings > Your apps):
-   - Android, package `com.easypos` > download `google-services.json` into `composeApp/`.
+   - Android, package `com.aurapos` > download `google-services.json` into `composeApp/`.
    - iOS > download `GoogleService-Info.plist` into the Xcode iosApp target.
-   - Web > copy the config into `composeApp/src/jsMain/kotlin/com/easypos/main.kt`.
+   - Web > copy the config into `composeApp/src/jsMain/kotlin/com/aurapos/main.kt`.
 5. Deploy the rules and indexes with the Firebase CLI:
    ```bash
    npm install -g firebase-tools
@@ -40,7 +40,8 @@ All money is whole paisa (`int`). All times are epoch milliseconds (`int`). Enum
 | `inventory` | random / `inv-*` | Inventory, POS (deduction) | Inventory, POS, Home |
 | `stockMovements` | random | Inventory, POS, Orders (void) | Inventory |
 | `settings` | `store` | Settings | everyone |
-| `staff` | user uid | Sign-up (own doc), Staff screen (admin) | own doc, admin |
+| `staff` | user uid | Staff > Add staff (admin), first-time setup | own doc, admin |
+| `media` | storage path | Photo uploads, exports, backups | active staff |
 | `meta` | `owner` | First sign-up only | signed in |
 
 ### Example documents
@@ -50,7 +51,8 @@ All money is whole paisa (`int`). All times are epoch milliseconds (`int`). Enum
   "id": "8c1e...", "orderNo": "261201-4F2A", "type": "DINE_IN", "tableNo": "4",
   "customerId": null, "customerName": "Walk-in customer",
   "items": [{ "productId": "p-cortado", "name": "Cortado", "categoryId": "cat-coffee",
-              "size": "Large", "unitPrice": 70000, "quantity": 2, "note": "less sugar" }],
+              "size": "Large", "unitPrice": 70000, "quantity": 2, "note": "less sugar",
+              "categoryName": "Coffee", "imageUrl": "https://firebasestorage.googleapis.com/..." }],
   "subtotal": 140000, "discount": 0, "taxPercent": 0.0, "tax": 0, "total": 140000,
   "paymentMethod": "CASH", "amountPaid": 150000, "status": "PAID",
   "createdAt": 1764583200000, "createdBy": "cashier@shop.pk",
@@ -80,6 +82,12 @@ All money is whole paisa (`int`). All times are epoch milliseconds (`int`). Enum
 - **Firebase Storage** holds files: `products/{productId}-{time}.jpg` (photos) and
   `exports/{yyyy-MM-dd}/{file}.xlsx` (every Excel export and "Back up everything now").
   The app talks to Storage through its REST API with the user's sign-in token, so `storage.rules` apply.
+
+## 2b-2. Logins and roles
+- **Login**: Firebase Authentication (email + password). The admin creates logins from Staff > Add staff,
+  which calls the Auth REST endpoint `accounts:signUp` so the admin isn't signed out.
+- **Role**: Firestore `staff/{uid}.role`, read right after sign-in. `active: false` blocks sign-in to the app.
+- `lastLoginAt` is updated on every sign-in.
 
 ## 2c. Roles
 | Role | Firestore permissions |

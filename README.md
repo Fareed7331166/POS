@@ -1,10 +1,18 @@
-# Easy POS — restaurant POS for Android, iOS and web
+# AURA POS: restaurant POS for Android, iOS and web
 
 Kotlin Multiplatform + Compose Multiplatform, one shared codebase, Firebase Firestore as the database.
 UI follows the "POS Restaurant (Community)" Figma file. Project layout and versions follow
 [ComposeXPOS](https://github.com/ShaoWenbinSaleh/ComposeXPOS) (MIT); the Gradle wrapper is copied from it.
 
+**New here? Read [docs/USER_GUIDE.md](docs/USER_GUIDE.md)** (also built into the app: tap **?** or open **Help**).
+
 ## Features
+- **Firebase everywhere**: staff log in with Firebase Authentication and their role is read from Firestore (`staff`);
+  every product, category, bill (with its products), kitchen ticket, customer and stock change is a Firestore document;
+  photos and Excel files are in Firebase Storage and indexed in Firestore (`media`).
+- **Admin creates staff logins** in the app (Staff > Add staff) without being signed out.
+- **Bills list** with a **Products sold** view; each saved bill keeps a snapshot of its products.
+- **In-app help** for every screen, filtered by role.
 - **Staff roles** (enforced in the app and in Firestore/Storage rules):
 
   | Role | Can do |
@@ -14,7 +22,7 @@ UI follows the "POS Restaurant (Community)" Figma file. Project layout and versi
   | Order taker | Take orders and send them to the kitchen (no payment), add items to open bills, see what's ready |
   | Kitchen | Kitchen screen only, in full-screen kitchen mode |
 
-  The first account to sign up becomes Admin. Others sign up on their own device and wait until the admin gives them a role on the **Staff** screen.
+  The first account (Set up AURA POS) becomes Admin; the admin then creates every other login on the **Staff** screen.
 - **Pay later**: "Send to kitchen" creates an unpaid order; **Open bills** shows every unpaid table with kitchen progress, *Add items* (sent to the kitchen as an add-on ticket), *Print bill* and *Take payment*.
 - **Firebase Storage**: product photos uploaded from the phone or computer (resized on Android/iOS), and a cloud copy of every Excel export plus one-tap **Back up everything now** (Settings), downloadable from any device.
 - **New order**: category rail, sub-category filters, search, product grid, sizes, dine-in / takeaway / delivery, table number, customer, discount, tax, cash / card / wallet payment with change, on-screen receipt, print bill and receipt.
@@ -59,9 +67,9 @@ iosApp/iosApp/    SwiftUI host (iOSApp.swift, ContentView.swift)
    **Firestore**, **Storage** and **Authentication > Email/Password**, put your project id in `.firebaserc`,
    then run `firebase deploy --only firestore,storage` to publish the rules.
    Storage needs the **Blaze (pay-as-you-go)** plan for new projects; it still has a free monthly allowance.
-2. **Android**: add an Android app with package `com.easypos`, download `google-services.json` into `composeApp/`.
+2. **Android**: add an Android app with package `com.aurapos` (new package name after the rename), download `google-services.json` into `composeApp/`.
    Run `./gradlew :composeApp:installDebug` or use Android Studio.
-3. **Web**: add a Web app in Firebase, paste its config into `composeApp/src/jsMain/kotlin/com/easypos/main.kt`.
+3. **Web**: add a Web app in Firebase, paste its config into `composeApp/src/jsMain/kotlin/com/aurapos/main.kt`.
    Run `./gradlew :composeApp:jsBrowserDevelopmentRun`. Build for hosting with `./gradlew :composeApp:jsBrowserDistribution`.
 4. **iOS**:
    - Create the Xcode project with the JetBrains KMP wizard (kmp.jetbrains.com, Android + iOS) and replace its

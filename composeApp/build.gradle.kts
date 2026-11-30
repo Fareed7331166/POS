@@ -64,11 +64,11 @@ kotlin {
 }
 
 android {
-    namespace = "com.easypos"
+    namespace = "com.aurapos"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.easypos"
+        applicationId = "com.aurapos"
         minSdk = 24
         targetSdk = 36
         versionCode = 1

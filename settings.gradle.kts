@@ -1,4 +1,4 @@
-rootProject.name = "EasyPOS"
+rootProject.name = "AuraPOS"
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 pluginManagement {
