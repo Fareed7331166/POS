@@ -137,3 +137,5 @@ creates the needed composite index; add it to `firestore.indexes.json` too.
   on the Firebase pricing page and move to Blaze when needed.
 - Listeners re-read only changed documents, so leaving the Kitchen screen open all day is cheap.
 - For large histories, add Cloud Functions that roll up daily totals instead of reading every order.
+
+4/0AUn6Hd-r9hXUdLSoRvGAq7CjtvBHHYnp_mLW2B5qiLrN28iiXlq_o-7SQ7XI8LKwNQCeZQ
