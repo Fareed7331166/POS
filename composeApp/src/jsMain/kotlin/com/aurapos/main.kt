@@ -13,14 +13,13 @@ import dev.gitlive.firebase.initialize
  * These values are not secrets; Firestore security rules protect your data.
  */
 private val firebaseOptions = FirebaseOptions(
-    applicationId = "YOUR_WEB_APP_ID",
-    apiKey = "YOUR_API_KEY",
-    projectId = "YOUR_PROJECT_ID",
-    authDomain = "YOUR_PROJECT_ID.firebaseapp.com",
-    storageBucket = "YOUR_PROJECT_ID.appspot.com",
-    gcmSenderId = "YOUR_SENDER_ID",
+    applicationId = "1:1023869512582:web:ac58b6de7723039ea89a07",
+    apiKey = "AIzaSyAboj34n4OCOw9qci_L9jR_AvPsqPXueuY",
+    projectId = "aurapos-6923",
+    authDomain = "aurapos-6923.firebaseapp.com",
+    storageBucket = "aurapos-6923.firebasestorage.app",
+    gcmSenderId = "1023869512582"
 )
-
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
     Firebase.initialize(options = firebaseOptions)
