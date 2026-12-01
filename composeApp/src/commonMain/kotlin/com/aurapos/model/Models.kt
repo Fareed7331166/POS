@@ -1,5 +1,6 @@
 package com.aurapos.model
 
+import com.aurapos.util.FsLong
 import com.aurapos.util.fmt2
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
@@ -18,7 +19,7 @@ data class Category(
 )
 
 @Serializable
-data class SizeOption(val name: String = "", val priceDelta: Long = 0)
+data class SizeOption(val name: String = "", val priceDelta: FsLong = 0)
 
 /** How much of an inventory item one unit of a product consumes, in the item's base unit. */
 @Serializable
@@ -30,7 +31,7 @@ data class Product(
     val name: String = "",
     val categoryId: String = "",
     val subCategory: String = "",
-    val price: Long = 0,
+    val price: FsLong = 0,
     val imageUrl: String = "",
     /** Firebase Storage path of an uploaded photo (so it can be replaced or deleted). */
     val imagePath: String = "",
@@ -55,7 +56,7 @@ data class OrderItem(
     val name: String = "",
     val categoryId: String = "",
     val size: String? = null,
-    val unitPrice: Long = 0,
+    val unitPrice: FsLong = 0,
     val quantity: Int = 0,
     /** Kitchen instruction, e.g. "no onion". */
     val note: String = "",
@@ -76,23 +77,23 @@ data class Order(
     val customerId: String? = null,
     val customerName: String = "Walk-in customer",
     val items: List<OrderItem> = emptyList(),
-    val subtotal: Long = 0,
-    val discount: Long = 0,
+    val subtotal: FsLong = 0,
+    val discount: FsLong = 0,
     val taxPercent: Double = 0.0,
-    val tax: Long = 0,
-    val total: Long = 0,
+    val tax: FsLong = 0,
+    val total: FsLong = 0,
     val paymentMethod: PaymentMethod = PaymentMethod.CASH,
-    val amountPaid: Long = 0,
+    val amountPaid: FsLong = 0,
     val status: OrderStatus = OrderStatus.PAID,
-    val createdAt: Long = 0,
+    val createdAt: FsLong = 0,
     val createdBy: String = "",
-    val voidedAt: Long? = null,
+    val voidedAt: FsLong? = null,
     val voidedBy: String? = null,
     /** Kitchen tickets created for this order, one per station per round. */
     val kitchenTicketIds: List<String> = emptyList(),
     /** 1 for the first send to the kitchen, +1 each time items are added to an open order. */
     val rounds: Int = 1,
-    val paidAt: Long? = null,
+    val paidAt: FsLong? = null,
     val paidBy: String? = null,
 ) {
     /** Recomputes totals after items change, keeping the discount and tax rate. */
@@ -115,8 +116,8 @@ data class Customer(
     val phone: String = "",
     val address: String = "",
     val ordersCount: Int = 0,
-    val totalSpent: Long = 0,
-    val createdAt: Long = 0,
+    val totalSpent: FsLong = 0,
+    val createdAt: FsLong = 0,
 )
 
 /** Stock is kept as whole base units (g, ml, pcs) so Firestore increments stay exact. */
@@ -133,12 +134,12 @@ data class InventoryItem(
     val id: String = "",
     val name: String = "",
     val unit: InventoryUnit = InventoryUnit.PIECE,
-    val quantity: Long = 0,
-    val reorderLevel: Long = 0,
+    val quantity: FsLong = 0,
+    val reorderLevel: FsLong = 0,
     /** Cost per display unit (per kg, per L or per piece), in paisa. */
-    val costPerUnit: Long = 0,
+    val costPerUnit: FsLong = 0,
     val supplier: String = "",
-    val updatedAt: Long = 0,
+    val updatedAt: FsLong = 0,
 ) {
     val isLow: Boolean get() = quantity <= reorderLevel
     val stockValue: Long get() = (quantity.coerceAtLeast(0).toDouble() / unit.factor * costPerUnit).roundToLong()
@@ -154,11 +155,11 @@ data class StockMovement(
     val id: String = "",
     val itemId: String = "",
     val itemName: String = "",
-    val change: Long = 0,
+    val change: FsLong = 0,
     val reason: MovementReason = MovementReason.ADJUSTMENT,
     val refOrderId: String? = null,
     val note: String = "",
-    val createdAt: Long = 0,
+    val createdAt: FsLong = 0,
     val by: String = "",
 )
 
@@ -183,14 +184,14 @@ data class AppUser(val uid: String, val email: String)
 
 /** End-of-day (Z) report for one business day. */
 data class ZReport(
-    val dayStart: Long,
+    val dayStart: FsLong,
     val ordersCount: Int,
-    val grossSales: Long,
-    val discounts: Long,
-    val tax: Long,
-    val netSales: Long,
+    val grossSales: FsLong,
+    val discounts: FsLong,
+    val tax: FsLong,
+    val netSales: FsLong,
     val voidedCount: Int,
-    val voidedAmount: Long,
+    val voidedAmount: FsLong,
     val byPayment: Map<PaymentMethod, Long>,
     val byType: Map<OrderType, Long>,
     val topItems: List<Pair<String, Int>>,
@@ -266,10 +267,10 @@ data class KitchenTicket(
     val customerName: String = "",
     val items: List<TicketItem> = emptyList(),
     val status: TicketStatus = TicketStatus.NEW,
-    val createdAt: Long = 0,
-    val startedAt: Long? = null,
-    val readyAt: Long? = null,
-    val servedAt: Long? = null,
+    val createdAt: FsLong = 0,
+    val startedAt: FsLong? = null,
+    val readyAt: FsLong? = null,
+    val servedAt: FsLong? = null,
     val createdBy: String = "",
     /** 1 = first send, 2+ = items added later to the same order. */
     val round: Int = 1,
@@ -333,16 +334,16 @@ data class StaffMember(
     val name: String = "",
     val role: Role = Role.PENDING,
     val active: Boolean = true,
-    val createdAt: Long = 0,
+    val createdAt: FsLong = 0,
     val createdBy: String = "",
-    val lastLoginAt: Long? = null,
+    val lastLoginAt: FsLong? = null,
 ) {
     val displayName: String get() = name.ifBlank { email.substringBefore('@') }
 }
 
 /** meta/owner: the first account becomes the admin; Firestore rules allow this only once. */
 @Serializable
-data class OwnerRecord(val uid: String = "", val createdAt: Long = 0)
+data class OwnerRecord(val uid: String = "", val createdAt: FsLong = 0)
 
 /** A file kept in Firebase Storage (Excel exports and backups). */
 data class CloudFile(val path: String) {
@@ -357,11 +358,11 @@ data class MediaFile(
     val path: String = "",
     val url: String = "",
     val contentType: String = "",
-    val sizeBytes: Long = 0,
+    val sizeBytes: FsLong = 0,
     /** "product" or "export". */
     val kind: String = "",
     val productId: String? = null,
     val productName: String? = null,
-    val uploadedAt: Long = 0,
+    val uploadedAt: FsLong = 0,
     val uploadedBy: String = "",
 )

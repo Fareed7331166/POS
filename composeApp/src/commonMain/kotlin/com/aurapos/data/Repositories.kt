@@ -1,5 +1,6 @@
 package com.aurapos.data
 
+import com.aurapos.util.fs
 import com.aurapos.model.AppUser
 import com.aurapos.model.Category
 import com.aurapos.model.Customer
@@ -111,8 +112,8 @@ class MenuRepository(private val db: FirebaseFirestore, private val writes: Writ
 class OrderRepository(private val db: FirebaseFirestore, private val writes: Writes) {
 
     private fun range(from: Long, to: Long?): Query {
-        var q: Query = db.collection(ORDERS).where { "createdAt" greaterThanOrEqualTo from }
-        if (to != null) q = q.where { "createdAt" lessThan to }
+        var q: Query = db.collection(ORDERS).where { "createdAt" greaterThanOrEqualTo from.fs() }
+        if (to != null) q = q.where { "createdAt" lessThan to.fs() }
         return q.orderBy("createdAt", Direction.DESCENDING)
     }
 
@@ -163,7 +164,7 @@ class OrderRepository(private val db: FirebaseFirestore, private val writes: Wri
         batch.update(
             db.collection(ORDERS).document(order.id),
             "status" to OrderStatus.PAID.name, "paymentMethod" to method.name,
-            "amountPaid" to amountPaid, "paidAt" to now, "paidBy" to by,
+            "amountPaid" to amountPaid.fs(), "paidAt" to now.fs(), "paidBy" to by,
         )
         addCustomerTotals(batch, paid, +1)
         writes.fire { batch.commit() }
@@ -213,7 +214,7 @@ class OrderRepository(private val db: FirebaseFirestore, private val writes: Wri
         batch.update(
             db.collection(ORDERS).document(order.id),
             "status" to OrderStatus.VOIDED.name,
-            "voidedAt" to now,
+            "voidedAt" to now.fs(),
             "voidedBy" to by,
         )
         order.kitchenTicketIds.forEach { id ->
@@ -238,7 +239,7 @@ class OrderRepository(private val db: FirebaseFirestore, private val writes: Wri
             batch.update(
                 db.collection(INVENTORY).document(itemId),
                 "quantity" to FieldValue.increment(change.toInt()),
-                "updatedAt" to now,
+                "updatedAt" to now.fs(),
             )
             val movement = StockMovement(
                 id = newId(), itemId = itemId, itemName = inventory[itemId]?.name ?: "",
@@ -294,8 +295,8 @@ class InventoryRepository(private val db: FirebaseFirestore, private val writes:
                 ref.set(saved)
             } else {
                 ref.update(
-                    "name" to saved.name, "unit" to saved.unit.name, "reorderLevel" to saved.reorderLevel,
-                    "costPerUnit" to saved.costPerUnit, "supplier" to saved.supplier, "updatedAt" to now,
+                    "name" to saved.name, "unit" to saved.unit.name, "reorderLevel" to saved.reorderLevel.fs(),
+                    "costPerUnit" to saved.costPerUnit.fs(), "supplier" to saved.supplier, "updatedAt" to now.fs(),
                 )
             }
         }
@@ -306,7 +307,7 @@ class InventoryRepository(private val db: FirebaseFirestore, private val writes:
         val now = nowMillis()
         val movement = StockMovement(newId(), item.id, item.name, change, reason, null, note, now, by)
         val batch = db.batch()
-        batch.update(db.collection(INVENTORY).document(item.id), "quantity" to FieldValue.increment(change.toInt()), "updatedAt" to now)
+        batch.update(db.collection(INVENTORY).document(item.id), "quantity" to FieldValue.increment(change.toInt()), "updatedAt" to now.fs())
         batch.set(db.collection(MOVEMENTS).document(movement.id), movement)
         writes.fire { batch.commit() }
     }
@@ -336,13 +337,13 @@ class KitchenRepository(private val db: FirebaseFirestore, private val writes: W
      */
     fun tickets(): Flow<List<KitchenTicket>> =
         db.collection(TICKETS)
-            .where { "createdAt" greaterThanOrEqualTo com.aurapos.util.startOfDay(1) }
+            .where { "createdAt" greaterThanOrEqualTo com.aurapos.util.startOfDay(1).fs() }
             .orderBy("createdAt")
             .observe()
 
     suspend fun fetchTickets(from: Long, to: Long? = null): List<KitchenTicket> {
-        var q: Query = db.collection(TICKETS).where { "createdAt" greaterThanOrEqualTo from }
-        if (to != null) q = q.where { "createdAt" lessThan to }
+        var q: Query = db.collection(TICKETS).where { "createdAt" greaterThanOrEqualTo from.fs() }
+        if (to != null) q = q.where { "createdAt" lessThan to.fs() }
         return q.orderBy("createdAt").get().documents.map { it.data<KitchenTicket>() }
     }
 
@@ -351,9 +352,9 @@ class KitchenRepository(private val db: FirebaseFirestore, private val writes: W
         val fields = buildList<Pair<String, Any?>> {
             add("status" to status.name)
             when (status) {
-                TicketStatus.PREPARING -> if (ticket.startedAt == null) add("startedAt" to now) else add("readyAt" to null)
-                TicketStatus.READY -> { add("readyAt" to now); if (ticket.startedAt == null) add("startedAt" to now) }
-                TicketStatus.SERVED -> add("servedAt" to now)
+                TicketStatus.PREPARING -> if (ticket.startedAt == null) add("startedAt" to now.fs()) else add("readyAt" to null)
+                TicketStatus.READY -> { add("readyAt" to now.fs()); if (ticket.startedAt == null) add("startedAt" to now.fs()) }
+                TicketStatus.SERVED -> add("servedAt" to now.fs())
                 else -> Unit
             }
         }
@@ -368,7 +369,7 @@ class KitchenRepository(private val db: FirebaseFirestore, private val writes: W
         writes.fire {
             val ref = db.collection(TICKETS).document(ticket.id)
             if (ticket.status == TicketStatus.NEW) {
-                ref.update("items" to items, "status" to TicketStatus.PREPARING.name, "startedAt" to nowMillis())
+                ref.update("items" to items, "status" to TicketStatus.PREPARING.name, "startedAt" to nowMillis().fs())
             } else {
                 ref.update("items" to items)
             }
@@ -422,7 +423,7 @@ class StaffRepository(private val db: FirebaseFirestore, private val writes: Wri
     }
 
     /** Records the last sign-in time on the staff profile. */
-    fun touchLogin(uid: String) = writes.fire { db.collection(STAFF).document(uid).update("lastLoginAt" to nowMillis()) }
+    fun touchLogin(uid: String) = writes.fire { db.collection(STAFF).document(uid).update("lastLoginAt" to nowMillis().fs()) }
 }
 
 /** Index of uploaded files: Storage holds the bytes, Firestore holds who/what/when and the URL. */
